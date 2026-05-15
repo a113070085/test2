@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Memory Forest | 記憶森林</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    
+    <style>
+        :root { --primary-glow: rgba(135, 206, 235, 0.6); --text-color: #f0f0f0; }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: #050b14; font-family: "PingFang TC", "Microsoft JhengHei", sans-serif; }
+        canvas { position: fixed; top: 0; left: 0; z-index: 1; }
+        .fog-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: radial-gradient(circle at bottom, rgba(20, 30, 48, 0) 0%, rgba(5, 11, 20, 0.7) 100%); pointer-events: none; z-index: 2; }
+        
+        /* 模式選擇大廳 */
+        #lobby-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(5, 11, 20, 0.98); z-index: 100;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            backdrop-filter: blur(20px); transition: 1s ease;
+        }
+        .lobby-card {
+            background: rgba(255, 255, 255, 0.05); padding: 40px; border-radius: 30px;
+            border: 1px solid rgba(255, 255, 255, 0.1); text-align: center; max-width: 400px; width: 85%;
+        }
+        .lobby-btn {
+            width: 100%; padding: 15px; margin: 10px 0; border-radius: 15px; border: none;
+            font-size: 1.1rem; cursor: pointer; transition: 0.3s; font-weight: bold;
+        }
+        .btn-create { background: #fff; color: #050b14; }
+        .btn-join { background: #87ceeb; color: #050b14; }
+        .btn-solo { background: transparent; color: white; border: 1px solid rgba(255,255,255,0.3); }
+        
+        #room-input-area { margin-top: 20px; display: none; }
+        #room-code { background: rgba(255,255,255,0.1); border: 1px solid #87ceeb; color: white; padding: 12px; border-radius: 10px; width: 80%; text-align: center; font-size: 1.2rem; outline: none; }
+
+        /* 原有 UI 層 */
+        #ui-container { position: relative; z-index: 10; display: none; flex-direction: column; align-items: center; justify-content: center; height: 100vh; color: var(--text-color); pointer-events: none; opacity: 0; }
+        header { text-align: center; margin-bottom: 2rem; }
+        .title { font-size: 2.2rem; letter-spacing: 12px; font-weight: 300; text-shadow: 0 0 15px var(--primary-glow); margin: 0; }
+        .subtitle { font-size: 0.8rem; opacity: 0.5; letter-spacing: 2px; margin-top: 10px; }
+        .input-area { display: flex; flex-direction: column; align-items: center; gap: 15px; width: 100%; max-width: 400px; pointer-events: auto; }
+        #diary-input { width: 100%; height: 100px; background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 20px; padding: 20px; color: white; font-size: 1rem; backdrop-filter: blur(15px); outline: none; resize: none; text-align: center; box-sizing: border-box; }
+        #plant-btn { padding: 12px 60px; border-radius: 30px; border: none; background: #fff; color: #050b14; font-weight: bold; cursor: pointer; box-shadow: 0 0 20px rgba(255,255,255,0.2); letter-spacing: 4px; }
+    </style>
+</head>
+<body>
+    <div id="lobby-overlay">
+        <div class="lobby-card">
+            <h2 style="letter-spacing: 5px; color: #87ceeb; margin-bottom: 30px;">記憶森林</h2>
+            <button class="lobby-btn btn-create" onclick="createRoom()">我是E人我來開創森林啦啦啦</button>
+            <button class="lobby-btn btn-join" onclick="showRoomInput()">我是I人選擇加入連線就好了</button>
+            <button class="lobby-btn btn-solo" onclick="startMode('solo')">我只想要自己偷偷種</button>
+            
+            <div id="room-input-area">
+                <input type="text" id="room-code" placeholder="輸入代碼 (如: W401)">
+                <button class="lobby-btn btn-join" style="margin-top:15px; width:60%;" onclick="startMode('online')">進 入</button>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="forest-canvas"></canvas>
+    <div class="fog-overlay"></div>
+
+    <main id="ui-container">
+        <header id="header">
+            <h1 class="title">記憶森林</h1>
+            <p class="subtitle">植入一段回憶，看它在星空下綻放</p>
+        </header>
+        <section class="input-area" id="interaction-box">
+            <textarea id="diary-input" placeholder="今天發生了什麼事？"></textarea>
+            <button id="plant-btn" onclick="plantMemory()">植 入 記 憶</button>
+        </section>
+    </main>
+
+    <script>
+        let scene, camera, renderer, stars, targetX = 0, targetY = 0;
+        const trees = [];
+
+        // 房間模式切換邏輯
+        function createRoom() {
+            const randomCode = Math.random().toString(36).substring(2, 6).toUpperCase();
+            document.getElementById('room-code').value = randomCode;
+            showRoomInput();
+            alert("你的專屬房間代碼是: " + randomCode + "\n請分享給你的組員！");
+        }
+
+        function showRoomInput() {
+            gsap.to(".lobby-btn", { opacity: 0, y: -20, stagger: 0.1, display: "none" });
+            const area = document.getElementById('room-input-area');
+            area.style.display = "block";
+            gsap.from(area, { opacity: 0, y: 20, duration: 0.5 });
+        }
+
+        function startMode(type) {
+            const overlay = document.getElementById('lobby-overlay');
+            const ui = document.getElementById('ui-container');
+            const roomCode = document.getElementById('room-code').value.trim();
+
+            if(type === 'online' && !roomCode) return alert("請輸入房號");
+
+            overlay.style.opacity = "0";
+            setTimeout(() => {
+                overlay.style.display = "none";
+                ui.style.display = "flex";
+                gsap.to(ui, { opacity: 1, duration: 1 });
+                
+                if(type === 'online') {
+                    document.querySelector('.title').innerText = "連線： " + roomCode;
+                    document.querySelector('.subtitle').innerText = "正在與大家分享此時此刻";
+                } else if(type === 'solo') {
+                    document.querySelector('.title').innerText = "個人手札";
+                }
+            }, 1000);
+            init();
+        }
+
+        // --- 3D 核心 (保持原本高品質渲染) ---
+        function init() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x050b14, 0.06);
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 3, 12);
+            renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('forest-canvas'), antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+
+            createStars();
+            scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+            const light = new THREE.DirectionalLight(0x87ceeb, 0.8);
+            light.position.set(5, 10, 5);
+            scene.add(light);
+
+            window.addEventListener('mousemove', (e) => {
+                targetX = (e.clientX / window.innerWidth - 0.5) * 2;
+                targetY = (e.clientY / window.innerHeight - 0.5) * 2;
+            });
+            animate();
+        }
+
+        function createStars() {
+            const geo = new THREE.BufferGeometry();
+            const pos = new Float32Array(3000 * 3);
+            for(let i=0; i<9000; i++) pos[i] = (Math.random() - 0.5) * 150;
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            stars = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.1, color: 0xffffff }));
+            scene.add(stars);
+        }
+
+        class MemoryTree {
+            constructor(text) {
+                this.group = new THREE.Group();
+                const colors = { happy: 0xffe082, sad: 0x4a90e2, calm: 0x81c784 };
+                const mood = /好|開心|讚/.test(text) ? 'happy' : (/累|難過|哭/.test(text) ? 'sad' : 'calm');
+                
+                const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.2, 3), new THREE.MeshStandardMaterial({color: 0x111111}));
+                trunk.position.y = 1.5;
+                const leaves = new THREE.Mesh(new THREE.IcosahedronGeometry(1.5, 1), new THREE.MeshStandardMaterial({color: colors[mood], wireframe: true}));
+                leaves.position.y = 3;
+                
+                this.group.add(trunk, leaves);
+                this.group.position.set((Math.random()-0.5)*20, -1, (Math.random()-0.5)*10);
+                scene.add(this.group);
+                this.group.scale.set(0,0,0);
+                gsap.to(this.group.scale, {x:1, y:1, z:1, duration: 2, ease: "elastic.out"});
+            }
+            update(t) { this.group.rotation.y += 0.01; }
+        }
+
+        function plantMemory() {
+            const input = document.getElementById('diary-input');
+            if(!input.value.trim()) return;
+            trees.push(new MemoryTree(input.value));
+            input.value = "";
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            camera.position.x += (targetX * 5 - camera.position.x) * 0.05;
+            camera.position.y += (-targetY * 3 + 3 - camera.position.y) * 0.05;
+            camera.lookAt(0, 2, 0);
+            if(stars) stars.rotation.y += 0.0002;
+            trees.forEach(t => t.update());
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
